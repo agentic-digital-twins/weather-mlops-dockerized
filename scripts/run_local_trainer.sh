@@ -1,0 +1,1 @@
+#!/usr/bin/env bash\n# Run local trainer (placeholder)\n
