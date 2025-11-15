@@ -1,0 +1,125 @@
+version: "3.9"
+
+services:
+  db:
+    image: postgres:16
+    container_name: weather_db
+    environment:
+      POSTGRES_USER: weather
+      POSTGRES_PASSWORD: weatherpassword
+      POSTGRES_DB: weatherdb
+    volumes:
+      - weather-db-data:/var/lib/postgresql/data
+    ports:
+      - "5432:5432"
+    networks:
+      - weather-net
+
+  api:
+    build:
+      context: ../../api
+      dockerfile: Dockerfile
+    container_name: weather_api
+    depends_on:
+      - db
+    environment:
+      # DB connection
+      DB_HOST: db
+      DB_PORT: 5432
+      DB_USER: weather
+      DB_PASSWORD: weatherpassword
+      DB_NAME: weatherdb
+
+      # Model path (mounted from host or from volume)
+      MODEL_PATH: /models/latest/model.pkl
+
+      # App settings
+      APP_ENV: docker
+      APP_PORT: 8000
+    volumes:
+      # read-only mount of models so api can load latest
+      - ../..:/workspace:ro
+      - model-store:/models
+    ports:
+      - "8000:8000"
+    command: >
+      uvicorn app.main:app
+      --host 0.0.0.0
+      --port 8000
+    networks:
+      - weather-net
+
+  trainer:
+    build:
+      context: ../../trainer
+      dockerfile: Dockerfile
+    container_name: weather_trainer
+    depends_on:
+      - db
+    environment:
+      DB_HOST: db
+      DB_PORT: 5432
+      DB_USER: weather
+      DB_PASSWORD: weatherpassword
+      DB_NAME: weatherdb
+
+      # where to write trained models & metrics
+      MODEL_OUTPUT_DIR: /models/latest
+      MODEL_ARCHIVE_DIR: /models/archive
+
+    volumes:
+      - model-store:/models
+      - ../../data:/data
+    networks:
+      - weather-net
+    # This service is a "job": you run it when you want to retrain.
+    # Example:
+    #   docker compose -f infra/docker/docker-compose.yml run --rm trainer
+    entrypoint: ["python", "-m", "pipelines.train_xgboost"]
+
+  grafana:
+    image: grafana/grafana:11.0.0
+    container_name: weather_grafana
+    depends_on:
+      - db
+    ports:
+      - "3000:3000"
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: admin
+    volumes:
+      - grafana-data:/var/lib/grafana
+      - ../../monitoring/grafana/provisioning:/etc/grafana/provisioning
+      - ../../monitoring/grafana/dashboards:/var/lib/grafana/dashboards
+    networks:
+      - weather-net
+
+  # Optional: a simple scheduler container (cron) to run trainer periodically
+  # scheduler:
+  #   build:
+  #     context: ../../trainer
+  #     dockerfile: Dockerfile
+  #   container_name: weather_scheduler
+  #   depends_on:
+  #     - db
+  #   environment:
+  #     DB_HOST: db
+  #     DB_PORT: 5432
+  #     DB_USER: weather
+  #     DB_PASSWORD: weatherpassword
+  #     DB_NAME: weatherdb
+  #     MODEL_OUTPUT_DIR: /models/latest
+  #     MODEL_ARCHIVE_DIR: /models/archive
+  #   volumes:
+  #     - model-store:/models
+  #   command: ["sh", "-c", "crond -f"]  # or use a lightweight scheduler script
+  #   networks:
+  #     - weather-net
+
+networks:
+  weather-net:
+
+volumes:
+  weather-db-data:
+  grafana-data:
+  model-store:
